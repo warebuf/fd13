@@ -1,9 +1,9 @@
-// Local static server for fd13.  node server.js  →  http://localhost:8000/
+// Local static server for fd13.  node server.js  →  http://localhost:8001/
 var http = require('http');
 var fs = require('fs');
 var path = require('path');
 
-var PORT = process.env.PORT || 8000;
+var PORT = process.env.PORT || 8001;
 var ROOT = __dirname;
 var TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 

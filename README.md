@@ -3,7 +3,7 @@
 fd12's Yu-Gi-Oh style duel with Hearthstone combat, played with collectible creatures instead of generic monsters.
 You play against a simple AI.
 
-    node server.js      # then open http://localhost:8000/
+    node server.js      # then open http://localhost:8001/
     node sim.js 500     # AI vs AI smoke test
 
 - `data.js`: creatures, spells, traps and the 40-card deck list. **All names and numbers are placeholders.**
@@ -13,7 +13,7 @@ You play against a simple AI.
 
 ## Rules
 
-- 8000 LP, 5-card opening hand, draw 1 per turn (not on the first turn). Hand limit 6.
+- 8001 LP, 5-card opening hand, draw 1 per turn (not on the first turn). Hand limit 6.
 - Turn: Main 1 → Battle → Main 2 → End. No battle on the first turn of the duel.
 - One normal summon per turn. Level 5-6 tributes 1 creature, level 7+ tributes 2. Five creature zones, five spell/trap zones.
 - **Combat is Hearthstone's**: creatures have ATK and HP. When one attacks another, both deal their ATK to each other;
