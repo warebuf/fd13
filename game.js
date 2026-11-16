@@ -2,9 +2,8 @@
 //
 // Turn: draw (the very first turn skips it) → Main 1 → Battle → Main 2 → End.
 // Main phase: one normal summon per turn (level 5-6 tributes 1 monster, 7+ tributes 2), play spells, set spells/traps.
-// Battle: each monster attacks once per turn, never the turn it was summoned (unless it has Charge). No battle on turn 1.
-//   Attacking a monster: both deal their ATK to each other's HP. Damage stays until healed; 0 HP = destroyed.
-//   Attacking the player: the ATK comes off their LP. If the defender has a Taunt monster, you must attack a Taunt monster.
+// Battle: each creature uses one of its moves once per turn (details in the battle phase section). No battle on turn 1.
+//   Damage stays until healed; 0 HP = destroyed. If the defender has a Taunt creature, single-target moves must hit it.
 // Traps: set face-down; from the opponent's next turn on, one can be flipped when an opponent's monster attacks.
 // You lose at 0 LP or when you need to draw from an empty deck.
 
@@ -187,6 +186,18 @@ function resolveSpell(g, key, target){
 }
 
 // ---------------------------------------------------------------- battle phase
+//
+// In the battle phase each creature uses one of its moves per turn (not the turn it was summoned, unless it has Charge).
+// A move (see data.js) has:
+//   power   damage dealt (plus any temporary ATK boost)
+//   target  'foe'  (default) one enemy creature, or the enemy player if they have no Taunt creature
+//           'all'  every enemy creature at once; nothing hits back; can't hit the player
+//           'self' no damage: the user heals `heal` HP
+//   quick   the target doesn't hit back
+//   recoil  the user takes this much damage afterwards
+//   drain   the user heals by the damage it dealt
+// A creature hit by a 'foe' move hits back with its ATK, unless the move is quick.
+// Traps can answer any move that deals damage.
 
 function toBattle(g){
   if (g.phase !== 'main1') return 'not in main phase 1';
@@ -202,25 +213,44 @@ function toMain2(g){
 
 function canAttack(g, slot){
   var m = me(g).monsters[slot];
-  return g.phase === 'battle' && !g.pending && !g.winner && m && !m.attacked && !m.sick && atkOf(m) > 0;
+  return g.phase === 'battle' && !g.pending && !g.winner && !!m && !m.attacked && !m.sick;
 }
 
-// legal targets for an attack: monster slots of the opponent, and -1 for their LP
+function movePower(m, mv){ return Math.max(0, (mv.power || 0) + m.boost); }
+function needsTarget(mv){ return (mv.target || 'foe') === 'foe'; }
+
+// short rules text for a move, e.g. "2400 dmg, 600 recoil"
+function moveText(mv){
+  var t = mv.target || 'foe', bits = [];
+  if (t === 'self') bits.push('heal ' + mv.heal + ' HP');
+  else bits.push(mv.power + ' dmg' + (t === 'all' ? ' to every enemy creature' : ''));
+  if (mv.quick) bits.push('no hit back');
+  if (mv.drain) bits.push('drain');
+  if (mv.recoil) bits.push(mv.recoil + ' recoil');
+  return bits.join(', ');
+}
+
+// legal targets for a 'foe' move: opponent creature slots, and -1 for their LP
 function attackTargets(g){
   var o = foe(g), taunts = [], all = [];
   o.monsters.forEach(function(m, s){ if (m){ all.push(s); if (m.card.taunt) taunts.push(s); } });
   return taunts.length ? taunts : all.concat([-1]);
 }
 
-function attack(g, slot, target){
+// target: a value from attackTargets for 'foe' moves; ignored for 'all' and 'self' moves
+function useMove(g, slot, moveIdx, target){
   if (!canAttack(g, slot)) return 'that creature can\'t attack';
-  if (attackTargets(g).indexOf(target) < 0) return 'illegal target';
-  var p = me(g), o = foe(g), m = p.monsters[slot];
+  var p = me(g), o = foe(g), m = p.monsters[slot], mv = m.card.moves[moveIdx];
+  if (!mv) return 'no such move';
+  if (needsTarget(mv)){ if (attackTargets(g).indexOf(target) < 0) return 'illegal target'; }
+  else { target = null; if (mv.target === 'all' && !o.monsters.some(Boolean)) return 'no enemy creatures'; }
   m.attacked = true;
-  log(g, m.card.name + ' attacks ' + (target < 0 ? o.name : o.monsters[target].card.name) + '.', 'act');
-  var traps = readyTraps(g, o);
-  if (!traps.length) return resolveAttack(g, slot, target);
-  g.pending = { slot: slot, target: target, traps: traps };
+  var on = mv.target === 'self' ? '' : mv.target === 'all' ? ' on ' + o.name + '\'s creatures'
+         : ' on ' + (target < 0 ? o.name : o.monsters[target].card.name);
+  log(g, m.card.name + ' uses ' + mv.name + on + '.', 'act');
+  var traps = mv.target === 'self' ? [] : readyTraps(g, o);
+  if (!traps.length) return resolveMove(g, slot, moveIdx, target);
+  g.pending = { slot: slot, move: moveIdx, target: target, traps: traps };
   if (o.ai) respondTrap(g, aiPickTrap(g));
   return null;
 }
@@ -231,36 +261,55 @@ function readyTraps(g, p){
   return out;
 }
 
-// the defender answers a pending attack with a trap slot, or -1 to let it through
+// the defender answers a pending move with a trap slot, or -1 to let it through
 function respondTrap(g, trapSlot){
   var pa = g.pending;
   if (!pa) return 'nothing pending';
   if (trapSlot >= 0 && pa.traps.indexOf(trapSlot) < 0) return 'that trap can\'t be activated';
   g.pending = null;
-  if (trapSlot < 0) return resolveAttack(g, pa.slot, pa.target);
+  if (trapSlot < 0) return resolveMove(g, pa.slot, pa.move, pa.target);
   var p = me(g), o = foe(g), t = o.backrow[trapSlot], m = p.monsters[pa.slot];
   o.backrow[trapSlot] = null;
   o.gy.push({ id: t.id, key: t.key, card: t.card });
   log(g, o.name + ' activates ' + t.card.name + '!', 'act');
-  if (t.key === 'wardBarrier') log(g, 'The attack is negated.');
+  if (t.key === 'wardBarrier') log(g, 'The move is negated.');
   else if (t.key === 'counterSpike') destroy(g, p, pa.slot);
   else if (t.key === 'mirrorWard'){
-    var n = atkOf(m);
+    var n = movePower(m, m.card.moves[pa.move]);
     p.monsters.forEach(function(x, s){ if (x) damageMonster(g, p, s, n); });
   }
   return null;
 }
 
-function resolveAttack(g, slot, target){
+function heal(g, m, n){
+  var before = m.hp;
+  m.hp = Math.min(m.card.hp, m.hp + n);
+  if (m.hp > before) log(g, m.card.name + ' recovers ' + (m.hp - before) + ' HP.', 'good');
+}
+
+function resolveMove(g, slot, moveIdx, target){
   var p = me(g), o = foe(g), m = p.monsters[slot];
   if (!m) return null;
-  if (target < 0){ damagePlayer(g, o, atkOf(m)); return null; }
-  var d = o.monsters[target];
-  if (!d) return null;
-  var toD = atkOf(m), toM = atkOf(d);
-  log(g, m.card.name + ' deals ' + toD + ', takes ' + toM + '.');
-  damageMonster(g, o, target, toD);
-  damageMonster(g, p, slot, toM);
+  var mv = m.card.moves[moveIdx], dmg = movePower(m, mv), dealt = 0;
+  if (mv.target === 'self'){ heal(g, m, mv.heal || 0); return null; }
+  if (mv.target === 'all'){
+    log(g, mv.name + ' deals ' + dmg + ' to each of ' + o.name + '\'s creatures.');
+    o.monsters.forEach(function(d, s){ if (d){ dealt += Math.min(dmg, d.hp); damageMonster(g, o, s, dmg); } });
+  } else if (target < 0){
+    dealt = Math.min(dmg, o.lp);
+    damagePlayer(g, o, dmg);
+  } else {
+    var d = o.monsters[target];
+    if (!d) return null;
+    var back = mv.quick ? 0 : atkOf(d);
+    dealt = Math.min(dmg, d.hp);
+    log(g, m.card.name + ' deals ' + dmg + (back ? ', takes ' + back : '') + '.');
+    damageMonster(g, o, target, dmg);
+    damageMonster(g, p, slot, back);
+  }
+  if (!p.monsters[slot]) return null;
+  if (mv.drain) heal(g, m, dealt);
+  if (mv.recoil){ log(g, m.card.name + ' takes ' + mv.recoil + ' recoil.'); damageMonster(g, p, slot, mv.recoil); }
   return null;
 }
 
@@ -280,7 +329,7 @@ function endTurn(g){
 
 function aiPickTrap(g){
   var o = foe(g), pa = g.pending, m = me(g).monsters[pa.slot];
-  if (atkOf(m) < 1000) return -1;
+  if (movePower(m, m.card.moves[pa.move]) < 1000) return -1;
   var pref = ['counterSpike', 'mirrorWard', 'wardBarrier'];
   for (var i = 0; i < pref.length; i++)
     for (var j = 0; j < pa.traps.length; j++) if (o.backrow[pa.traps[j]].key === pref[i]) return pa.traps[j];
@@ -330,24 +379,38 @@ function aiStep(g){
     endTurn(g); return false;
   }
   if (g.phase === 'battle'){
+    // try every ready creature × move × target and take the best-scoring one; stop when nothing is worth doing
+    var bestMove = null;
     for (var s = 0; s < ZONES; s++){
       if (!canAttack(g, s)) continue;
-      var a = p.monsters[s], targets = attackTargets(g), choice = null;
-      // a trade where we kill and survive, then a trade where we kill something bigger, else face
-      targets.forEach(function(tg){
-        if (tg < 0) return;
-        var d = o.monsters[tg], kills = atkOf(a) >= d.hp, lives = atkOf(d) < a.hp;
-        var score = kills && lives ? 2 : kills && atkOf(d) > atkOf(a) ? 1 : 0;
-        if (score && (!choice || score > choice.score)) choice = { tg: tg, score: score };
+      p.monsters[s].card.moves.forEach(function(mv, mi){
+        (needsTarget(mv) ? attackTargets(g) : [null]).forEach(function(tg){
+          var sc = aiScore(g, p.monsters[s], mv, tg);
+          if (!bestMove || sc > bestMove.sc) bestMove = { s: s, mi: mi, tg: tg, sc: sc };
+        });
       });
-      var tgt = choice ? choice.tg : targets.indexOf(-1) >= 0 ? -1 : targets[0];
-      attack(g, s, tgt);
-      return true;
     }
+    if (bestMove && bestMove.sc > 0){ useMove(g, bestMove.s, bestMove.mi, bestMove.tg); return true; }
     toMain2(g); return true;
   }
   return false;
 }
 
+// rough value of using move mv of creature a on target tg
+function aiScore(g, a, mv, tg){
+  var o = foe(g), dmg = movePower(a, mv), hurt = mv.recoil || 0, sc = 0;
+  function worth(m){ return 1000 + atkOf(m); }
+  if (mv.target === 'self') return Math.min(mv.heal || 0, a.card.hp - a.hp) * 0.3;
+  if (mv.target === 'all') o.monsters.forEach(function(d){ if (d) sc += dmg >= d.hp ? worth(d) : dmg * 0.2; });
+  else if (tg < 0){ if (dmg >= o.lp) return 1e9; sc = dmg * 0.6; }
+  else {
+    var d = o.monsters[tg];
+    sc = dmg >= d.hp ? worth(d) : dmg * 0.2;
+    if (!mv.quick) hurt += atkOf(d);
+    if (mv.drain) hurt -= Math.min(dmg, d.hp);
+  }
+  return sc - (hurt >= a.hp ? worth(a) : Math.max(0, hurt) * 0.2);
+}
+
 if (typeof module !== 'undefined') module.exports = { createGame: createGame, summon: summon, setCard: setCard, activateSpell: activateSpell,
-  toBattle: toBattle, toMain2: toMain2, attack: attack, respondTrap: respondTrap, endTurn: endTurn, aiStep: aiStep };
+  toBattle: toBattle, toMain2: toMain2, useMove: useMove, respondTrap: respondTrap, endTurn: endTurn, aiStep: aiStep };

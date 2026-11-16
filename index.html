@@ -50,6 +50,8 @@
   .detail{ min-height:120px; }
   .detail h3{ margin:0 0 4px; font-size:15px; }
   .detail .meta{ color:var(--dim); }
+  .detail .moves{ margin:6px 0 0; padding-left:18px; }
+  .movebtn small{ color:var(--dim); }
   .log{ height:330px; overflow-y:auto; font-family:ui-monospace, monospace; font-size:12px; }
   .log div{ padding:1px 0; }
   .log .turn{ color:var(--gold); margin-top:4px; } .log .meta{ color:var(--me); } .log .bad{ color:var(--red); }
@@ -143,6 +145,9 @@ function showDetail(c){
     d.appendChild(h('div', 'meta', 'Creature · ' + c.card.type + ' · Level ' + c.card.lv + ' · ' + c.card.atk + ' ATK / ' + c.card.hp + ' HP'));
     var need = tributesFor(c.card);
     if (need) d.appendChild(h('div', 'meta', 'Tribute ' + need + ' to normal summon.'));
+    var ul = h('ul', 'moves');
+    c.card.moves.forEach(function(mv){ var li = h('li'); li.appendChild(h('b', null, mv.name)); li.appendChild(document.createTextNode(' — ' + moveText(mv))); ul.appendChild(li); });
+    d.appendChild(ul);
   } else d.appendChild(h('div', 'meta', k === 'spell' ? 'Spell' : 'Trap'));
   if (c.card.text) d.appendChild(h('p', null, c.card.text));
 }
@@ -254,7 +259,8 @@ function renderActions(){
   if (g.pending && g.current === AI){
     var pa = g.pending, atk = g.players[AI].monsters[pa.slot];
     a.className = 'actions prompt';
-    a.appendChild(h('span', null, atk.card.name + ' attacks ' + (pa.target < 0 ? 'you' : me.monsters[pa.target].card.name) + '. Activate a trap? '));
+    var on = pa.target == null ? 'your creatures' : pa.target < 0 ? 'you' : me.monsters[pa.target].card.name;
+    a.appendChild(h('span', null, atk.card.name + ' uses ' + atk.card.moves[pa.move].name + ' on ' + on + '. Activate a trap? '));
     pa.traps.forEach(function(s){ a.appendChild(button(me.backrow[s].card.name, function(){ respond(s); })); });
     a.appendChild(button('No', function(){ respond(-1); }));
     return;
@@ -268,8 +274,18 @@ function renderActions(){
   } else if (mode && mode.kind === 'target'){
     a.appendChild(h('span', 'msg', 'Pick a target for ' + mode.card.name + ' (red outline). '));
     a.appendChild(button('Cancel', function(){ clearSel(); render(); }));
+  } else if (mode && mode.kind === 'move'){
+    var mc = me.monsters[mode.slot];
+    a.appendChild(h('span', 'msg', mc.card.name + ':'));
+    mc.card.moves.forEach(function(mv, mi){
+      var b = button('', function(){ pickMove(mi); }, mv.target === 'all' && !g.players[AI].monsters.some(Boolean));
+      b.className = 'movebtn'; b.appendChild(h('b', null, mv.name + ' ')); b.appendChild(h('small', null, moveText(mv)));
+      a.appendChild(b);
+    });
+    a.appendChild(button('Cancel', function(){ clearSel(); render(); }));
   } else if (mode && mode.kind === 'attack'){
-    a.appendChild(h('span', 'msg', 'Pick what ' + me.monsters[mode.slot].card.name + ' attacks (red outline). '));
+    var am = me.monsters[mode.slot];
+    a.appendChild(h('span', 'msg', 'Pick a target for ' + am.card.name + '\'s ' + am.card.moves[mode.move].name + ' (red outline). '));
     a.appendChild(button('Cancel', function(){ clearSel(); render(); }));
   } else if (sel && sel.type === 'hand'){
     var c = me.hand[sel.idx];
@@ -289,7 +305,7 @@ function renderActions(){
     if (bc.card.kind === 'spell') a.appendChild(button('Activate', function(){ startSpell('backrow', sel.slot); }, spellBlockLoose(bc.card)));
     else a.appendChild(h('span', 'msg', 'Traps fire on the rival\'s turn, when one of their creatures attacks.'));
   } else {
-    a.appendChild(h('span', 'msg', g.phase === 'battle' ? 'Click a glowing creature to attack.' : 'Click a card in your hand to play it.'));
+    a.appendChild(h('span', 'msg', g.phase === 'battle' ? 'Click a glowing creature to pick a move.' : 'Click a card in your hand to play it.'));
   }
   if (ui.msg) a.appendChild(h('span', 'msg', ' — ' + ui.msg));
 }
@@ -318,8 +334,15 @@ function clickMyMonster(s){
     if (mode.picked.length === mode.need){ var err = summon(g, mode.handIdx, mode.picked); clearSel(); fail(err); }
     return render();
   }
-  if (canAttack(g, s)){ clearSel(); ui.sel = { type: 'monster', slot: s }; ui.mode = { kind: 'attack', slot: s }; return render(); }
+  if (canAttack(g, s)){ clearSel(); ui.sel = { type: 'monster', slot: s }; ui.mode = { kind: 'move', slot: s }; return render(); }
   clearSel(); render();
+}
+
+function pickMove(mi){
+  var slot = ui.mode.slot, mv = g.players[ME].monsters[slot].card.moves[mi];
+  if (!needsTarget(mv)) return act(useMove(g, slot, mi, null));
+  ui.mode = { kind: 'attack', slot: slot, move: mi };
+  render();
 }
 
 function startSummon(i){
@@ -339,7 +362,7 @@ function startSpell(from, idx){
 function pickTarget(player, slot){
   var mode = ui.mode;
   if (!mode) return;
-  if (mode.kind === 'attack') return act(attack(g, mode.slot, slot));
+  if (mode.kind === 'attack') return act(useMove(g, mode.slot, mode.move, slot));
   if (mode.kind === 'target') return act(activateSpell(g, mode.from, mode.idx, { player: player, slot: slot }));
 }
 
