@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>fd13 · Creature Duel</title>
+<style>
+  :root{ color-scheme:dark; --bg:#111418; --panel:#1b2027; --line:#323a45; --head:#252c35; --text:#e4e8ee; --dim:#8e98a6;
+    --me:#4cc3e0; --foe:#f09a4a; --red:#ff6b6b; --green:#6fd47a; --gold:#e8c547;
+    --monster:#5a3f22; --spell:#1f4a3a; --trap:#4a2240; --back:#2a2f6a; }
+  body{ font-family:system-ui, sans-serif; margin:0; padding:12px; background:var(--bg); color:var(--text); font-size:14px; }
+  button{ font:inherit; color:var(--text); background:var(--head); border:1px solid var(--line); border-radius:4px; padding:3px 10px; cursor:pointer; }
+  button:hover:not(:disabled){ border-color:var(--me); }
+  button:disabled{ opacity:.4; cursor:default; }
+  .wrap{ display:flex; gap:12px; align-items:flex-start; }
+  .board{ background:var(--panel); border:1px solid var(--line); padding:8px; }
+  .side{ width:300px; display:flex; flex-direction:column; gap:8px; }
+  .box{ background:var(--panel); border:1px solid var(--line); padding:8px; }
+  .row{ display:flex; gap:6px; min-height:112px; align-items:center; }
+  .zones .slot{ width:84px; height:108px; border:1px dashed var(--line); border-radius:4px; display:flex; }
+  .info{ display:flex; justify-content:space-between; align-items:center; padding:6px 2px; }
+  .lp{ font-size:20px; font-weight:bold; padding:2px 10px; border-radius:4px; border:2px solid transparent; }
+  .lp.me{ color:var(--me); } .lp.foe{ color:var(--foe); }
+  .mid{ display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--line); border-bottom:1px solid var(--line); margin:6px 0; padding:6px 2px; }
+  .phase{ color:var(--gold); font-weight:bold; }
+  .label{ color:var(--dim); font-size:11px; width:56px; }
+
+  .card{ width:84px; height:108px; border-radius:4px; border:2px solid #000; padding:3px; box-sizing:border-box; font-size:11px;
+    display:flex; flex-direction:column; cursor:pointer; position:relative; user-select:none; }
+  .card.monster{ background:var(--monster); } .card.spell{ background:var(--spell); } .card.trap{ background:var(--trap); }
+  .card.back{ background:repeating-linear-gradient(45deg, var(--back), var(--back) 6px, #232860 6px, #232860 12px); }
+  .card .nm{ font-weight:bold; line-height:1.15; }
+  .card .lv{ color:var(--gold); font-size:10px; }
+  .card .kw{ color:var(--dim); font-size:10px; margin-top:2px; }
+  .card .stats{ margin-top:auto; display:flex; justify-content:space-between; font-weight:bold; font-size:13px; }
+  .card .atk{ color:var(--gold); } .card .atk.up{ color:var(--green); }
+  .card .hp.hurt{ color:var(--red); }
+  .card.used{ opacity:.6; }
+  .card.ready{ box-shadow:0 0 0 2px var(--green); }
+  .card.sel{ box-shadow:0 0 0 3px var(--me); }
+  .card.target, .lp.target{ box-shadow:0 0 0 3px var(--red); border-color:var(--red); cursor:crosshair; }
+  .card.tribute{ box-shadow:0 0 0 3px var(--gold); }
+  .card .tag{ position:absolute; top:-8px; right:-6px; background:var(--red); color:#fff; border-radius:8px; padding:0 4px; font-size:10px; }
+  .hand{ min-height:112px; display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
+  .hand .card{ cursor:pointer; }
+  .hand .card:hover{ transform:translateY(-4px); }
+
+  .actions{ min-height:34px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .actions .msg{ color:var(--dim); }
+  .prompt{ background:#3a2020; border:1px solid var(--red); padding:6px; }
+  .detail{ min-height:120px; }
+  .detail h3{ margin:0 0 4px; font-size:15px; }
+  .detail .meta{ color:var(--dim); }
+  .log{ height:330px; overflow-y:auto; font-family:ui-monospace, monospace; font-size:12px; }
+  .log div{ padding:1px 0; }
+  .log .turn{ color:var(--gold); margin-top:4px; } .log .meta{ color:var(--me); } .log .bad{ color:var(--red); }
+  .log .good{ color:var(--green); } .log .act{ font-weight:bold; }
+  .banner{ font-size:22px; font-weight:bold; color:var(--gold); }
+  .dim{ color:var(--dim); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="board">
+    <div class="info">
+      <span><span id="foeLp" class="lp foe"></span> <span id="foeName" class="dim"></span></span>
+      <span class="dim" id="foeCounts"></span>
+    </div>
+    <div class="hand" id="foeHand"></div>
+    <div class="row zones" id="foeBack"><span class="label">Spell/Trap</span></div>
+    <div class="row zones" id="foeMon"><span class="label">Creatures</span></div>
+    <div class="mid">
+      <span>Turn <b id="turnNo"></b> · <span id="whose"></span> · <span class="phase" id="phase"></span></span>
+      <span>
+        <button id="btnBattle">Battle Phase</button>
+        <button id="btnMain2">Main Phase 2</button>
+        <button id="btnEnd">End Turn</button>
+      </span>
+    </div>
+    <div class="row zones" id="myMon"><span class="label">Creatures</span></div>
+    <div class="row zones" id="myBack"><span class="label">Spell/Trap</span></div>
+    <div class="actions" id="actions"></div>
+    <div class="hand" id="myHand"></div>
+    <div class="info">
+      <span><span id="myLp" class="lp me"></span> <span class="dim">You</span></span>
+      <span class="dim" id="myCounts"></span>
+    </div>
+  </div>
+  <div class="side">
+    <div class="box detail" id="detail"><span class="dim">Hover a card to read it.</span></div>
+    <div class="box log" id="log"></div>
+    <div class="box"><button id="btnNew">New duel</button> <span class="dim">You vs. the AI.</span></div>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script src="game.js"></script>
+<script>
+var ME = 0, AI = 1, AI_DELAY = 500;
+var g, ui;
+
+function $(id){ return document.getElementById(id); }
+function h(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+function newGame(){
+  g = createGame(['Player', 'Rival'], [false, true]);
+  ui = { sel: null, mode: null, msg: '' };
+  render();
+  runAI();
+}
+
+function myTurn(){ return g.current === ME && !g.winner; }
+function fail(err){ if (err){ ui.msg = err; render(); return true; } return false; }
+function clearSel(){ ui.sel = null; ui.mode = null; ui.msg = ''; }
+
+// ---------------------------------------------------------------- card elements
+
+function cardEl(c, opts){
+  opts = opts || {};
+  if (opts.faceDown){ var b = h('div', 'card back'); return b; }
+  var k = c.card.kind, e = h('div', 'card ' + k);
+  e.appendChild(h('div', 'nm', c.card.name));
+  if (k === 'monster'){
+    e.appendChild(h('div', 'lv', '★'.repeat(c.card.lv) + ' ' + c.card.type));
+    var kws = [c.card.taunt && 'Taunt', c.card.charge && 'Charge'].filter(Boolean).join(' · ');
+    if (kws) e.appendChild(h('div', 'kw', kws));
+    var st = h('div', 'stats'), onField = c.hp != null;
+    var atk = onField ? atkOf(c) : c.card.atk, hp = onField ? c.hp : c.card.hp;
+    st.appendChild(h('span', 'atk' + (onField && c.boost > 0 ? ' up' : ''), atk));
+    st.appendChild(h('span', 'hp' + (onField && hp < c.card.hp ? ' hurt' : ''), hp));
+    e.appendChild(st);
+  } else {
+    e.appendChild(h('div', 'kw', k === 'spell' ? 'Spell' : 'Trap'));
+  }
+  e.onmouseenter = function(){ showDetail(c); };
+  return e;
+}
+
+function showDetail(c){
+  var d = $('detail'), k = c.card.kind;
+  d.innerHTML = '';
+  d.appendChild(h('h3', null, c.card.name));
+  if (k === 'monster'){
+    d.appendChild(h('div', 'meta', 'Creature · ' + c.card.type + ' · Level ' + c.card.lv + ' · ' + c.card.atk + ' ATK / ' + c.card.hp + ' HP'));
+    var need = tributesFor(c.card);
+    if (need) d.appendChild(h('div', 'meta', 'Tribute ' + need + ' to normal summon.'));
+  } else d.appendChild(h('div', 'meta', k === 'spell' ? 'Spell' : 'Trap'));
+  if (c.card.text) d.appendChild(h('p', null, c.card.text));
+}
+
+function slotEl(content){ var s = h('div', 'slot'); if (content) s.appendChild(content); return s; }
+
+// ---------------------------------------------------------------- render
+
+function render(){
+  var me = g.players[ME], foe = g.players[AI], mode = ui.mode;
+  $('myLp').textContent = me.lp + ' LP'; $('foeLp').textContent = foe.lp + ' LP';
+  $('foeName').textContent = foe.name;
+  $('myCounts').textContent = 'Deck ' + me.deck.length + ' · GY ' + me.gy.length;
+  $('foeCounts').textContent = 'Deck ' + foe.deck.length + ' · GY ' + foe.gy.length + ' · Hand ' + foe.hand.length;
+  $('turnNo').textContent = g.turn;
+  $('whose').textContent = g.current === ME ? 'Your turn' : 'Rival\'s turn';
+  $('phase').textContent = { main1: 'Main Phase 1', battle: 'Battle Phase', main2: 'Main Phase 2' }[g.phase];
+
+  // opponent hand
+  var fh = $('foeHand'); fh.innerHTML = '';
+  foe.hand.forEach(function(){ var b = cardEl(null, { faceDown: true }); b.style.width = '40px'; b.style.height = '54px'; fh.appendChild(b); });
+
+  // opponent backrow (face down)
+  fillRow('foeBack', foe.backrow, function(c){ return c ? cardEl(null, { faceDown: true }) : null; });
+
+  // targets for the current mode
+  var targets = [], lpTarget = false;
+  if (mode && mode.kind === 'attack'){ attackTargets(g).forEach(function(t){ if (t < 0) lpTarget = true; else targets.push(t); }); }
+  if (mode && mode.kind === 'target'){
+    foe.monsters.forEach(function(m, s){ if (m) targets.push(s); });
+    if (mode.card.target === 'any') lpTarget = true;
+  }
+
+  fillRow('foeMon', foe.monsters, function(m, s){
+    if (!m) return null;
+    var e = cardEl(m);
+    if (targets.indexOf(s) >= 0){ e.classList.add('target'); e.onclick = function(){ pickTarget(AI, s); }; }
+    return e;
+  });
+  var fl = $('foeLp');
+  fl.classList.toggle('target', lpTarget);
+  fl.onclick = lpTarget ? function(){ pickTarget(AI, -1); } : null;
+
+  // my monsters
+  var anyTarget = mode && mode.kind === 'target' && mode.card.target === 'any';
+  fillRow('myMon', me.monsters, function(m, s){
+    if (!m) return null;
+    var e = cardEl(m);
+    if (g.current === ME && g.phase === 'battle'){ if (canAttack(g, s)) e.classList.add('ready'); else e.classList.add('used'); }
+    if (m.sick && g.current === ME){ e.appendChild(h('span', 'tag', 'zzz')); }
+    if (mode && mode.kind === 'tribute' && mode.picked.indexOf(s) >= 0) e.classList.add('tribute');
+    if (ui.sel && ui.sel.type === 'monster' && ui.sel.slot === s) e.classList.add('sel');
+    if (anyTarget){ e.classList.add('target'); e.onclick = function(){ pickTarget(ME, s); }; }
+    else e.onclick = function(){ clickMyMonster(s); };
+    return e;
+  });
+  var ml = $('myLp');
+  ml.classList.toggle('target', !!anyTarget);
+  ml.onclick = anyTarget ? function(){ pickTarget(ME, -1); } : null;
+
+  // my backrow (face up to me, dimmed: they're set)
+  fillRow('myBack', me.backrow, function(c, s){
+    if (!c) return null;
+    var e = cardEl(c); e.classList.add('used');
+    if (ui.sel && ui.sel.type === 'backrow' && ui.sel.slot === s) e.classList.add('sel');
+    e.onclick = function(){ clickMyBack(s); };
+    return e;
+  });
+
+  // my hand
+  var mh = $('myHand'); mh.innerHTML = '';
+  me.hand.forEach(function(c, i){
+    var e = cardEl(c);
+    if (ui.sel && ui.sel.type === 'hand' && ui.sel.idx === i) e.classList.add('sel');
+    e.onclick = function(){ clickHand(i); };
+    mh.appendChild(e);
+  });
+
+  // phase buttons
+  var mine = myTurn() && !g.pending;
+  $('btnBattle').disabled = !mine || g.phase !== 'main1' || g.turn === 1;
+  $('btnMain2').disabled = !mine || g.phase !== 'battle';
+  $('btnEnd').disabled = !mine;
+
+  renderActions();
+  renderLog();
+}
+
+function fillRow(id, arr, make){
+  var row = $(id);
+  while (row.children.length > 1) row.removeChild(row.lastChild);
+  arr.forEach(function(c, s){ row.appendChild(slotEl(make(c, s))); });
+}
+
+function renderLog(){
+  var l = $('log'); l.innerHTML = '';
+  g.log.forEach(function(e){ l.appendChild(h('div', e.cls, e.text)); });
+  l.scrollTop = l.scrollHeight;
+}
+
+function button(label, fn, disabled){ var b = h('button', null, label); b.onclick = fn; b.disabled = !!disabled; return b; }
+
+function renderActions(){
+  var a = $('actions'); a.innerHTML = ''; a.className = 'actions';
+  var me = g.players[ME];
+  if (g.winner){ a.appendChild(h('span', 'banner', g.winner.idx === ME ? 'You win!' : 'You lose.')); return; }
+
+  // the AI attacked and I have traps ready
+  if (g.pending && g.current === AI){
+    var pa = g.pending, atk = g.players[AI].monsters[pa.slot];
+    a.className = 'actions prompt';
+    a.appendChild(h('span', null, atk.card.name + ' attacks ' + (pa.target < 0 ? 'you' : me.monsters[pa.target].card.name) + '. Activate a trap? '));
+    pa.traps.forEach(function(s){ a.appendChild(button(me.backrow[s].card.name, function(){ respond(s); })); });
+    a.appendChild(button('No', function(){ respond(-1); }));
+    return;
+  }
+  if (!myTurn()){ a.appendChild(h('span', 'msg', 'Rival is thinking…')); return; }
+
+  var mode = ui.mode, sel = ui.sel;
+  if (mode && mode.kind === 'tribute'){
+    a.appendChild(h('span', 'msg', 'Pick ' + mode.need + ' creature' + (mode.need > 1 ? 's' : '') + ' to tribute (' + mode.picked.length + '/' + mode.need + '). '));
+    a.appendChild(button('Cancel', function(){ clearSel(); render(); }));
+  } else if (mode && mode.kind === 'target'){
+    a.appendChild(h('span', 'msg', 'Pick a target for ' + mode.card.name + ' (red outline). '));
+    a.appendChild(button('Cancel', function(){ clearSel(); render(); }));
+  } else if (mode && mode.kind === 'attack'){
+    a.appendChild(h('span', 'msg', 'Pick what ' + me.monsters[mode.slot].card.name + ' attacks (red outline). '));
+    a.appendChild(button('Cancel', function(){ clearSel(); render(); }));
+  } else if (sel && sel.type === 'hand'){
+    var c = me.hand[sel.idx];
+    if (c.card.kind === 'monster'){
+      var err = summonBlock(g, sel.idx);
+      a.appendChild(button('Summon', function(){ startSummon(sel.idx); }, err));
+      if (err) a.appendChild(h('span', 'msg', err));
+    } else {
+      if (c.card.kind === 'spell'){
+        var se = spellBlockLoose(c.card);
+        a.appendChild(button('Activate', function(){ startSpell('hand', sel.idx); }, se));
+      }
+      a.appendChild(button('Set', function(){ act(setCard(g, sel.idx)); }, setBlock(g, sel.idx)));
+    }
+  } else if (sel && sel.type === 'backrow'){
+    var bc = me.backrow[sel.slot];
+    if (bc.card.kind === 'spell') a.appendChild(button('Activate', function(){ startSpell('backrow', sel.slot); }, spellBlockLoose(bc.card)));
+    else a.appendChild(h('span', 'msg', 'Traps fire on the rival\'s turn, when one of their creatures attacks.'));
+  } else {
+    a.appendChild(h('span', 'msg', g.phase === 'battle' ? 'Click a glowing creature to attack.' : 'Click a card in your hand to play it.'));
+  }
+  if (ui.msg) a.appendChild(h('span', 'msg', ' — ' + ui.msg));
+}
+
+// spellBlock without a target: only "needs a target" is allowed through, since we'll ask for one next
+function spellBlockLoose(card){ var e = spellBlock(g, card, null); return e === 'needs a target' ? null : e; }
+
+// ---------------------------------------------------------------- clicks
+
+function clickHand(i){
+  if (!myTurn() || g.pending) return;
+  clearSel(); ui.sel = { type: 'hand', idx: i }; render();
+}
+
+function clickMyBack(s){
+  if (!myTurn() || g.pending) return;
+  clearSel(); ui.sel = { type: 'backrow', slot: s }; render();
+}
+
+function clickMyMonster(s){
+  if (!myTurn() || g.pending) return;
+  var mode = ui.mode;
+  if (mode && mode.kind === 'tribute'){
+    var i = mode.picked.indexOf(s);
+    if (i >= 0) mode.picked.splice(i, 1); else mode.picked.push(s);
+    if (mode.picked.length === mode.need){ var err = summon(g, mode.handIdx, mode.picked); clearSel(); fail(err); }
+    return render();
+  }
+  if (canAttack(g, s)){ clearSel(); ui.sel = { type: 'monster', slot: s }; ui.mode = { kind: 'attack', slot: s }; return render(); }
+  clearSel(); render();
+}
+
+function startSummon(i){
+  var need = tributesFor(g.players[ME].hand[i].card);
+  if (!need){ return act(summon(g, i, [])); }
+  ui.mode = { kind: 'tribute', handIdx: i, need: need, picked: [] };
+  render();
+}
+
+function startSpell(from, idx){
+  var list = from === 'hand' ? g.players[ME].hand : g.players[ME].backrow, c = list[idx];
+  if (!c.card.target) return act(activateSpell(g, from, idx, null));
+  ui.mode = { kind: 'target', from: from, idx: idx, card: c.card };
+  render();
+}
+
+function pickTarget(player, slot){
+  var mode = ui.mode;
+  if (!mode) return;
+  if (mode.kind === 'attack') return act(attack(g, mode.slot, slot));
+  if (mode.kind === 'target') return act(activateSpell(g, mode.from, mode.idx, { player: player, slot: slot }));
+}
+
+function act(err){ clearSel(); fail(err); render(); }
+
+function respond(trapSlot){ respondTrap(g, trapSlot); render(); runAI(); }
+
+$('btnBattle').onclick = function(){ act(toBattle(g)); };
+$('btnMain2').onclick = function(){ act(toMain2(g)); };
+$('btnEnd').onclick = function(){ act(endTurn(g)); runAI(); };
+$('btnNew').onclick = newGame;
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && myTurn()){ clearSel(); render(); } });
+
+// ---------------------------------------------------------------- AI driver
+
+var aiTimer = null;
+function runAI(){
+  clearTimeout(aiTimer);
+  if (g.winner || g.current !== AI || g.pending) return;
+  aiTimer = setTimeout(function(){
+    aiStep(g);
+    render();
+    runAI();
+  }, AI_DELAY);
+}
+
+newGame();
+</script>
+</body>
+</html>
