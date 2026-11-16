@@ -13,7 +13,7 @@ You play against a simple AI.
 
 ## Rules
 
-- 8001 LP, 5-card opening hand, draw 1 per turn (not on the first turn). Hand limit 6.
+- 8000 LP, 5-card opening hand, draw 1 per turn (not on the first turn). Hand limit 6.
 - Turn: Main 1 → Battle → Main 2 → End. No battle on the first turn of the duel.
 - One normal summon per turn. Level 5-6 tributes 1 creature, level 7+ tributes 2. Five creature zones, five spell/trap zones.
 - **Combat is Hearthstone's**: creatures have ATK and HP. When one attacks another, both deal their ATK to each other;
